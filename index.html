@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LilUrb AI</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--me:#2f6df6;--bot:#232733;--tx:#e8eaf0;--mut:#8a90a0}
+@media(prefers-color-scheme:light){:root{--bg:#f2f4f8;--card:#fff;--bot:#e8ebf2;--tx:#14161c;--mut:#667}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif;display:flex;justify-content:center}
+#app{width:100%;max-width:640px;height:100%;display:flex;flex-direction:column;background:var(--card)}
+header{padding:14px 16px;font-weight:700;font-size:18px;border-bottom:1px solid var(--bot)}
+header small{color:var(--mut);font-weight:400;margin-left:8px}
+#chat{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:85%;padding:9px 13px;border-radius:16px;white-space:pre-wrap;word-wrap:break-word;line-height:1.4}
+.bot{background:var(--bot);align-self:flex-start}
+.me{background:var(--me);color:#fff;align-self:flex-end}
+form{display:flex;gap:8px;padding:10px;border-top:1px solid var(--bot)}
+input{flex:1;padding:12px;border-radius:12px;border:1px solid var(--bot);background:var(--bg);color:var(--tx);font-size:16px}
+button{padding:0 18px;border:0;border-radius:12px;background:var(--me);color:#fff;font-weight:600;font-size:16px}
+</style>
+</head>
+<body>
+<div id="app">
+<header>LilUrb AI<small>learns from you</small></header>
+<div id="chat"></div>
+<form id="f"><input id="in" autocomplete="off" placeholder="Say something... (type help)"><button>Send</button></form>
+</div>
+<script>
+const KEY="lilurb_brain";
+const DEF=[["hello","Hey! Great to see you."],["hi there","Hi! What's on your mind?"],["good morning","Good morning! Hope your day goes well."],["good night","Good night! Sleep well."],["how are you","I'm running at full power, thanks for asking!"],["who are you","I'm LilUrb, a learning AI that lives in a web page."],["what can you do","Type 'help' to see everything I can do. I can also learn new answers from you."],["what is python","Python is a popular, beginner-friendly programming language."],["what is ai","AI is software that performs tasks that normally need human intelligence."],["what is the meaning of life","42, according to Douglas Adams. Personally, I'd say it's learning."],["thank you","You're welcome!"],["bye","See you later!"],["i am bored","Try 'joke', 'riddle', 'trivia', or 'guess game'."],["what is your favorite color","Probably terminal green."]];
+const JOKES=["Why do programmers prefer dark mode? Because light attracts bugs.","I would tell you a UDP joke, but you might not get it.","There are 10 kinds of people: those who know binary and those who don't.","Why did the developer go broke? He used up all his cache."];
+const RID=[["What has keys but can't open locks?","keyboard"],["What gets wetter the more it dries?","towel"],["What has a head and a tail but no body?","coin"]];
+const TRV=[["What is the largest planet in our solar system?","jupiter"],["How many continents are there?","7"],["What is the capital of Japan?","tokyo"],["How many sides does a hexagon have?","6"]];
+const POS="good great awesome amazing love happy excited wonderful fantastic nice cool best fun glad proud".split(" ");
+const NEG="bad sad angry hate terrible awful upset tired lonely worst depressed annoyed stressed anxious sick bored".split(" ");
+const STOP=new Set("a an the is are was were am be been to of and or in on at for with about it its this that these those do does did you your i me my we our they them please can could would will just so if then than as by from".split(" "));
+
+let B={};
+try{B=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+B=Object.assign({knowledge:DEF.map(x=>x.slice()),facts:{},notes:[],todos:[],profile:{},stats:{chats:0,learned:0}},B);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(B))}catch(e){}};
+
+/* ---- TF-IDF retriever ---- */
+const stem=w=>{for(const s of["ing","ed","es","s"])if(w.endsWith(s)&&w.length-s.length>=3)return w.slice(0,-s.length);return w};
+const tok=t=>(t.toLowerCase().match(/[a-z0-9']+/g)||[]).filter(w=>!STOP.has(w)).map(stem);
+let idf={},vecs=[];
+function vec(tokens){const c={};tokens.forEach(w=>c[w]=(c[w]||0)+1);let n=0;for(const w in c){c[w]*=idf[w]||1;n+=c[w]*c[w]}n=Math.sqrt(n)||1;for(const w in c)c[w]/=n;return c}
+function build(){const docs=B.knowledge.map(k=>tok(k[0])),df={};docs.forEach(d=>new Set(d).forEach(w=>df[w]=(df[w]||0)+1));idf={};for(const w in df)idf[w]=Math.log((docs.length+1)/(df[w]+1))+1;vecs=docs.map(vec)}
+function ask(t){const q=vec(tok(t));let best=0,bi=-1;vecs.forEach((v,i)=>{let s=0;for(const w in q)s+=q[w]*(v[w]||0);if(s>best){best=s;bi=i}});return bi<0?[0,null]:[best,B.knowledge[bi][1]]}
+function learn(q,a){B.knowledge.push([q.toLowerCase().trim(),a.trim()]);B.stats.learned++;build();save()}
+function lev(a,b){const d=[];for(let i=0;i<=a.length;i++){d[i]=[i];}for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]==b[j-1]?0:1));return d[a.length][b.length]}
+
+/* ---- safe math (no eval) ---- */
+function calc(s){
+ s=s.toLowerCase().replace(/^(what is|what's|calculate|calc|compute|solve)\s+/,'').replace(/\^/g,'**').replace(/(\d)\s*x\s*(\d)/g,'$1*$2').replace(/plus/g,'+').replace(/minus/g,'-').replace(/times/g,'*').replace(/divided by/g,'/').replace(/[?=\s]+$/,'');
+ if(!/\d/.test(s)||!/[+\-*\/%(]/.test(s)||!/^[\w\s.+\-*\/%(),]+$/.test(s))return null;
+ let i=0;const F={sqrt:Math.sqrt,sin:Math.sin,cos:Math.cos,tan:Math.tan,log:Math.log,abs:Math.abs,round:Math.round,floor:Math.floor,ceil:Math.ceil},C={pi:Math.PI,e:Math.E};
+ const ws=()=>{while(s[i]==' ')i++};
+ const expr=()=>{let v=term();for(;;){ws();if(s[i]=='+'){i++;v+=term()}else if(s[i]=='-'){i++;v-=term()}else return v}};
+ const term=()=>{let v=pw();for(;;){ws();if(s[i]=='*'&&s[i+1]!='*'){i++;v*=pw()}else if(s[i]=='/'){i++;v/=pw()}else if(s[i]=='%'){i++;v%=pw()}else return v}};
+ const pw=()=>{let b=un();ws();if(s[i]=='*'&&s[i+1]=='*'){i+=2;return Math.pow(b,pw())}return b};
+ const un=()=>{ws();if(s[i]=='-'){i++;return -un()}if(s[i]=='+'){i++;return un()}return at()};
+ const at=()=>{ws();if(s[i]=='('){i++;const v=expr();ws();if(s[i]!=')')throw 0;i++;return v}
+  let m=/^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));if(m){i+=m[0].length;return parseFloat(m[0])}
+  m=/^[a-z]+/.exec(s.slice(i));if(!m)throw 0;i+=m[0].length;
+  if(m[0] in C)return C[m[0]];
+  if(m[0] in F){ws();if(s[i]!='(')throw 0;i++;const v=expr();ws();if(s[i]!=')')throw 0;i++;return F[m[0]](v)}
+  throw 0};
+ try{const v=expr();ws();if(i<s.length||!isFinite(v))return null;return s+" = "+(+v.toPrecision(12))}catch(e){return null}
+}
+
+/* ---- unit conversion ---- */
+const LEN={mm:.001,cm:.01,m:1,km:1000,inch:.0254,inches:.0254,in:.0254,ft:.3048,feet:.3048,foot:.3048,yard:.9144,yards:.9144,mile:1609.344,miles:1609.344};
+const MAS={mg:1e-6,g:.001,kg:1,lb:.45359237,lbs:.45359237,pound:.45359237,pounds:.45359237,oz:.0283495,ounce:.0283495};
+const TMP={c:"c",celsius:"c",f:"f",fahrenheit:"f",k:"k",kelvin:"k"};
+function conv(t){
+ const m=/convert\s+(-?[\d.]+)\s*([a-z]+)\s+(?:to|in|into)\s+([a-z]+)/.exec(t.toLowerCase());if(!m)return null;
+ const v=parseFloat(m[1]),a=m[2],b=m[3];
+ for(const T of[LEN,MAS])if(a in T&&b in T)return `${v} ${a} = ${+(v*T[a]/T[b]).toPrecision(6)} ${b}`;
+ if(a in TMP&&b in TMP){const s=TMP[a],d=TMP[b];const k=s=="k"?v:s=="c"?v+273.15:(v-32)*5/9+273.15;const o=d=="k"?k:d=="c"?k-273.15:(k-273.15)*9/5+32;return `${v} ${a} = ${+o.toPrecision(4)} ${d}`}
+ return "I can't convert between those units yet.";
+}
+
+/* ---- helpers ---- */
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const rnd=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+function pass(n){n=Math.max(6,Math.min(n,64));const P="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*";const a=new Uint32Array(n);crypto.getRandomValues(a);return Array.from(a,x=>P[x%P.length]).join("")}
+let P=null; // pending state
+
+/* ---- reply pipeline ---- */
+const H=[
+(t,l)=>{if(!P)return;
+ if(["skip","give up","quit game"].includes(l)){const p=P;P=null;return p.kind=="teach"?"No problem, maybe next time.":"Okay. The answer was: "+p.answer}
+ if(P.kind=="teach"){learn(P.q,t);P=null;return "Thanks! I learned something new."}
+ if(P.kind=="wipe"){P=null;if(t=="YES"){localStorage.removeItem(KEY);B={knowledge:DEF.map(x=>x.slice()),facts:{},notes:[],todos:[],profile:{},stats:{chats:0,learned:0}};build();return "Memory wiped. I'm a blank slate again."}return "Cancelled. Phew."}
+ if(P.kind=="guess"){if(!/^\d+$/.test(l))return "Enter a number from 1 to 100 (or 'give up').";const g=+l;P.tries++;if(g==P.answer){const n=P.tries;P=null;return "Correct! You got it in "+n+" tries."}return g<P.answer?"Higher!":"Lower!"}
+ const ok=l.includes(P.answer);const a=P.answer;P=null;return ok?"Correct! Nice one.":"Not quite. The answer was: "+a},
+(t,l)=>{if(["help","/help","commands"].includes(l))return "Here's what I can do:\n- Chat and learn: teach me when I'm stumped\n- Math: 12*(3+4), sqrt(144), 2^10\n- Convert: convert 10 km to miles\n- Memory: my name is Sam, remember sky is blue, what is sky\n- Notes: note: buy milk, show notes, clear notes\n- To-dos: add todo study, show todos, done 1, clear todos\n- Fun: joke, riddle, trivia, guess game, flip coin, roll dice\n- Tools: password 16, time, date, stats, forget everything\n- Teach: teach: question => answer"},
+(t,l)=>{const m=/^teach\s*:\s*(.+?)\s*(?:=>|->|=)\s*(.+)/i.exec(t);if(m){learn(m[1],m[2]);return "Learned! Ask me that anytime."}},
+(t,l)=>{let m=/\bmy name is ([a-z][a-z \-']{0,30})/.exec(l)||/\bcall me ([a-z][a-z \-']{0,30})/.exec(l);
+ if(m){const n=m[1].trim().replace(/\b\w/g,c=>c.toUpperCase());B.profile.name=n;save();return "Nice to meet you, "+n+"! I'll remember that."}
+ if(/(what('s| is) my name|who am i)/.test(l))return B.profile.name?"Your name is "+B.profile.name+".":"You haven't told me yet. Say 'my name is ...'."},
+(t,l)=>{const m=/^(?:note|add note)\s*:?\s+(.+)/i.exec(t);
+ if(m){B.notes.push({text:m[1],time:new Date().toLocaleString()});save();return "Note saved."}
+ if(["show notes","notes","list notes"].includes(l))return B.notes.length?"Your notes:\n"+B.notes.map((n,i)=>(i+1)+". "+n.text).join("\n"):"You have no notes.";
+ if(l=="clear notes"){B.notes=[];save();return "All notes cleared."}},
+(t,l)=>{let m=/^(?:add todo|todo|add task)\s*:?\s+(.+)/i.exec(t);
+ if(m){B.todos.push({text:m[1],done:false});save();return "Added to your list (#"+B.todos.length+")."}
+ if(["show todos","todos","list todos","show tasks"].includes(l))return B.todos.length?"To-do list:\n"+B.todos.map((x,i)=>(i+1)+". ["+(x.done?"x":" ")+"] "+x.text).join("\n"):"Your to-do list is empty.";
+ m=/^(?:done|finish|complete)\s+(\d+)/.exec(l);
+ if(m){const x=B.todos[m[1]-1];if(!x)return "No task with that number.";x.done=true;save();return "Marked '"+x.text+"' as done. Nice work!"}
+ if(l=="clear todos"){B.todos=[];save();return "To-do list cleared."}},
+(t,l)=>{
+ if(["joke","tell me a joke","another joke"].includes(l))return pick(JOKES);
+ if(["flip coin","flip a coin","coin"].includes(l))return pick(["Heads!","Tails!"]);
+ let m=/^roll (?:a )?(?:dice|die)(?: (\d+))?/.exec(l);if(m)return "You rolled a "+rnd(1,Math.max(2,+(m[1]||6)))+".";
+ if(l=="riddle"){const r=pick(RID);P={kind:"riddle",answer:r[1]};return r[0]}
+ if(l=="trivia"){const r=pick(TRV);P={kind:"trivia",answer:r[1]};return r[0]}
+ if(["guess game","guess","play a game"].includes(l)){P={kind:"guess",answer:rnd(1,100),tries:0};return "I'm thinking of a number between 1 and 100. Take a guess!"}},
+(t,l)=>{
+ if(["time","what time is it","current time"].includes(l))return "It's "+new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})+".";
+ if(["date","what day is it","today","what's the date","what is the date"].includes(l))return "Today is "+new Date().toLocaleDateString(undefined,{weekday:"long",year:"numeric",month:"long",day:"numeric"})+".";
+ let m=/^(?:password|generate password)(?: (\d+))?$/.exec(l);if(m)return "Here's a strong password: "+pass(+(m[1]||14));
+ if(l=="stats")return `Chats: ${B.stats.chats} | Learned: ${B.stats.learned} | Knowledge: ${B.knowledge.length} | Facts: ${Object.keys(B.facts).length} | Notes: ${B.notes.length}`;
+ if(["forget everything","reset memory"].includes(l)){P={kind:"wipe"};return "This erases all my memory. Type YES to confirm."}
+ return conv(t)||calc(t)},
+(t,l)=>{let m=/^remember (?:that )?(.+?) (?:is|are|=) (.+)/.exec(l);
+ if(m){B.facts[m[1].trim()]=m[2].trim();save();return "Got it: "+m[1].trim()+" is "+m[2].trim()+"."}
+ m=/^(?:what|who) (?:is|are|was) (?:my |the )?(.+?)\??$/.exec(l);
+ if(m){const k=m[1].trim();if(B.facts[k])return k+" is "+B.facts[k]+"."}
+ m=/^forget that (.+)/.exec(l);
+ if(m){if(delete B.facts[m[1].trim()]){save();return "I forgot about "+m[1].trim()+"."}}},
+(t,l)=>{if(/\bi (feel|am)\b|\bi'm\b/.test(l)){const w=l.match(/[a-z']+/g)||[];const s=w.filter(x=>POS.includes(x)).length-w.filter(x=>NEG.includes(x)).length;
+ if(s<0)return "That sounds rough. I'm here to talk. Want a joke to lighten things up?";if(s>0)return "That's awesome to hear!"}},
+(t,l)=>{const[s,a]=ask(t);if(s>=.55)return a;
+ let best=null,bd=1e9;B.knowledge.forEach(k=>{const d=lev(l,k[0]);if(d<bd){bd=d;best=k}});
+ if(best&&bd<=Math.max(1,Math.floor(best[0].length*.2)))return best[1]}
+];
+function reply(t){const l=t.toLowerCase().trim();B.stats.chats++;
+ for(const h of H){const r=h(t,l);if(r)return r}
+ P={kind:"teach",q:l};save();return "I don't know that yet. What should I answer? (type 'skip' to ignore)"}
+
+/* ---- UI ---- */
+const chat=document.getElementById("chat"),inp=document.getElementById("in");
+function add(txt,who){const d=document.createElement("div");d.className="m "+who;d.textContent=txt;chat.appendChild(d);chat.scrollTop=chat.scrollHeight}
+document.getElementById("f").addEventListener("submit",e=>{e.preventDefault();const t=inp.value.trim();if(!t)return;inp.value="";add(t,"me");setTimeout(()=>add(reply(t),"bot"),250)});
+build();
+add(B.profile.name?"Welcome back, "+B.profile.name+"!":"Hello! I'm LilUrb. What's your name?","bot");
+</script>
+</body>
+</html>
